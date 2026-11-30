@@ -113,14 +113,15 @@ export class Viewer {
         continue;
       }
       if (gen !== this.gen) return;
-      const P = this.pages[n - 1];
+      const P = this.pages[n - 1],
+        widest = this.maxW; // before this page counts, so a wider page re-fits below
       P.sized = true;
       P.turn = this.turnOf(n);
       if (Math.abs(vp.width - P.w) > 0.01 || Math.abs(vp.height - P.h) > 0.01) {
         P.w = vp.width;
         P.h = vp.height;
         this.sizePage(P);
-        if (this.fit && P.w > this.maxW) this.layout();
+        if (this.fit && P.w > widest) this.layout();
       }
     }
   }
