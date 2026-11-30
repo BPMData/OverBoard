@@ -52,6 +52,21 @@ test('only pages near the screen keep images and text layers while scrolling the
   expect(mostText).toBeLessThanOrEqual(8); // and freed with the images
 });
 
+test('Fit sizes the book to its widest page once that page loads, so a landscape page does not stick out', async ({
+  page,
+}) => {
+  await page.waitForFunction(() => __overboard.viewer.pages[10].sized); // page 11 is landscape
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const v = __overboard.viewer,
+          avail = document.documentElement.clientWidth - 2 * v.sideSpace;
+        return Math.round(v.pages[10].el.getBoundingClientRect().width - avail);
+      })
+    )
+    .toBeLessThanOrEqual(1);
+});
+
 test('mixed page sizes and rotation; export puts ink in the right place', async ({ page }, info) => {
   await page.click('[data-color="#111111"]'); // black, so the check below can look for dark ink (the pen starts pink)
   await page.waitForFunction(() => __overboard.viewer.pages[12].sized);

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Fit works for PDFs with wider pages** (v63, PDF app). In a PDF whose pages are not all the same width, such as one with a landscape page, Fit now sizes the pages to the widest one as soon as it loads. Before, Fit only used the first page, so wider pages stuck out past the edge until the window was resized.
+
 - **Tidier PDF app code, continued** (v62, PDF app). The split into smaller files continues. Nothing changes for teachers.
 
 - **Tidier PDF app code** (v61, PDF app). app/main.js is split into smaller files. Nothing changes for teachers.
