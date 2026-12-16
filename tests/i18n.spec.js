@@ -123,7 +123,7 @@ test.describe('PDF app', () => {
     await expect(page.locator('#ob-drop strong')).toHaveText('Déposez un PDF ici');
     await expect(page.locator('#ob-recent h2')).toHaveText('Rouvrir');
     await openPdf(page, 'book.pdf');
-    await expect(page.locator('#ink-bar [data-act="type"]')).toHaveText('Taper');
+    await expect(page.locator('#ink-bar [data-act="type"]')).toHaveText('Taper ?');
     await expect(page.locator('#ob-pages-total')).toHaveText(/^sur \d+$/);
     await expect(page.locator('#ink-bar [data-act="clear"]')).toHaveText('Effacer ▸');
     await fileMenu(page, 'find');
@@ -134,7 +134,7 @@ test.describe('PDF app', () => {
       await closeSettings(page);
       expect({ code, ...(await fits(page)) }).toEqual({ code, scroll: true, wide: true, clipped: [] });
     }
-    await expect(page.locator('#ink-bar [data-act="type"]')).toHaveText('كتابة نص');
+    await expect(page.locator('#ink-bar [data-act="type"]')).toHaveText('كتابة نص؟');
     await pickLang(page, 'en');
     await closeSettings(page);
     await expect(page.locator('#ink-bar [data-act="file"]')).toHaveText('Settings & help ▸');
