@@ -1,8 +1,17 @@
 // What each toolbar and menu button does (data-act), the keyboard shortcuts, and Undo / Redo.
 
 import { confirmTap, historyKey } from '../shared/ink-core.js';
-import { finder, ink, isOnScreen, setStatus, typing, viewer } from './core.js';
-import { clearMenu, closeMenus, fileMenu, fitToolbar, layoutClear, pageMenu, showFileMenu } from './menus.js';
+import { finder, ink, instruments, isOnScreen, setStatus, typing, viewer } from './core.js';
+import {
+  clearMenu,
+  closeMenus,
+  fileMenu,
+  fitToolbar,
+  layoutClear,
+  measureMenu,
+  pageMenu,
+  showFileMenu,
+} from './menus.js';
 import { toStart } from './open.js';
 import { fitSpace, jump, toggleToc, turnPages, zoomBy } from './page-view.js';
 import { onLinkButton } from './saving.js';
@@ -125,6 +134,14 @@ export function onToolbarClick(e) {
       case 'clear':
         clearMenu.show(clearMenu.el.hidden);
         return;
+      case 'measure':
+        measureMenu.show(measureMenu.el.hidden);
+        return;
+      case 'ruler':
+      case 'set-square':
+      case 'protractor':
+        instruments.toggle(b.dataset.act === 'set-square' ? 'setSquare' : b.dataset.act);
+        return;
       case 'pages':
         pageMenu.show(pageMenu.el.hidden);
         return; // only shown beside Chapters: this page or all pages
@@ -228,6 +245,16 @@ function historyStep(act) {
   if (n && !isOnScreen(n)) viewer.goTo(n);
 }
 const redoBtn = $('[data-act="redo"]', bar);
+/* Measure ▸ and its menu show which measuring tools are out */
+export function refreshMeasure() {
+  const kinds = { ruler: 'ruler', 'set-square': 'setSquare', protractor: 'protractor' };
+  for (const b of measureMenu.el.querySelectorAll('button')) {
+    const out = instruments.isOut(kinds[b.dataset.act]);
+    b.classList.toggle('on', out);
+    b.setAttribute('aria-pressed', String(out));
+  }
+  $('[data-act="measure"]', bar).classList.toggle('on', instruments.anyOut());
+}
 export function refreshRedo() {
   redoBtn.disabled = !ink.canRedo();
 }

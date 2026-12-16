@@ -59,7 +59,9 @@ export function refresh() {
   smoothNum.textContent = T.smooth ? T.smooth : tr('off');
   $('[data-act="erase"]', bar).classList.toggle('on', T.erasing);
   $('[data-act="select"]', bar).classList.toggle('on', T.selecting);
-  $('[data-act="type"]', bar).classList.toggle('on', T.typing);
+  const typeBtn = $('[data-act="type"]', bar);
+  typeBtn.classList.toggle('on', T.typing);
+  typeBtn.textContent = tr(T.typing ? 'typing' : 'type'); // Type? / Typing...
   pagesEl.classList.toggle('type-mode', T.typing);
   const hb = $('[data-act="hilite"]', bar);
   hb.classList.toggle('on', T.hiliting && !T.erasing && !T.selecting);

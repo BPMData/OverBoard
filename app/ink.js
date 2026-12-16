@@ -48,6 +48,42 @@ export class Ink {
     this.pv = null; // { page, hide, add }: a selection being dragged, drawn in its new spot
     this.laser = makeLaser(); // laser pointer marks: they fade away and are never ink
     this.pointing = false; // a laser mark is being drawn
+    this.inst = null; // the measuring tools (makeInstruments in shared/ink-core.js), set by core.js
+  }
+
+  /* a pen stroke that started on a ruler, set square or protractor edge runs along it: the pointer's screen
+     point moved onto the edge (just off the plastic), as an event-like { clientX, clientY } for pt() */
+  snapEv(e) {
+    if (!this.inst || !this.inst.snapping()) return e;
+    const q = this.inst.snap(e.clientX, e.clientY);
+    return { clientX: q[0], clientY: q[1] };
+  }
+
+  /* Protractor ▸ Draw angle: lines of screen points become pen strokes on the page under their start (Undo takes them back) */
+  addLines(lines) {
+    if (!this.D || !lines.length) return;
+    const x = lines[0][0],
+      y = lines[0][1];
+    let P = null,
+      best = Infinity;
+    for (const Q of this.v.pages) {
+      const r = Q.el.getBoundingClientRect(),
+        d = Math.max(0, r.top - y, y - r.bottom) + Math.max(0, r.left - x, x - r.right);
+      if (d < best) {
+        best = d;
+        P = Q;
+      }
+    }
+    if (!P) return;
+    const T = this.T,
+      w = Math.round(T.width * PT_PER_UNIT * 100) / 100,
+      add = lines.map((l) => {
+        const p = [];
+        for (let i = 0; i < l.length; i += 2) p.push(...this.pt({ clientX: l[i], clientY: l[i + 1] }, P));
+        return { page: P.n, c: T.penColor, w, e: 0, p };
+      });
+    this.dropSel();
+    this.replaceAll(this.strokes.concat(add));
   }
 
   /* for a moment, let the PDF's text be found under the pen (Type: drag on text to select it) */
@@ -298,11 +334,13 @@ export class Ink {
     else if (T.hiliting) s = { page: P.n, c: T.hlInk(), w: T.hlWidth * PT_PER_UNIT, e: 0, h: 1, p: q };
     else s = { page: P.n, c: T.color, w: T.width * PT_PER_UNIT, e: 0, p: q };
     s.w = Math.round(s.w * 100) / 100;
+    // starting on a measuring tool's edge: the line runs along it (pen and highlighter, never the eraser)
+    if (this.inst && !s.e && this.inst.startSnap(e.clientX, e.clientY, s.w * z)) s.p = this.pt(this.snapEv(e), P);
     this.cur = s;
     this.curP = P;
     this.ensure(P, seeThrough(s));
     this.downAt = performance.now();
-    this.live = liveStart(q[0], q[1]);
+    this.live = liveStart(s.p[0], s.p[1]);
     for (const c of this.layersFor(P, s)) paintStroke(c.getContext('2d'), s, c._sc, c._ox, 0);
     e.preventDefault();
   }
@@ -345,9 +383,10 @@ export class Ink {
     if (!s) return;
     let evs = e.getCoalescedEvents ? e.getCoalescedEvents() : null;
     if (!evs || !evs.length) evs = [e];
+    const along = this.inst && this.inst.snapping(); // along an edge: no smoothing, it would cut inside a curve
     for (const ev of evs) {
-      const q = this.pt(ev, P);
-      liveAdd(s, this.live, q[0], q[1], this.T.smooth);
+      const q = this.pt(this.snapEv(ev), P);
+      liveAdd(s, this.live, q[0], q[1], along ? 0 : this.T.smooth);
     }
     this.paintLive(P, s, livePieces(s, this.live));
     e.preventDefault();
@@ -402,9 +441,10 @@ export class Ink {
     this.cur = null;
     this.curP = null;
     if (e.type === 'pointerup') {
-      const q = this.pt(e, P);
+      const q = this.pt(this.snapEv(e), P);
       liveLift(s, q[0], q[1]);
     }
+    if (this.inst) this.inst.endSnap();
     this.paintLive(P, s, liveEndPieces(s, this.live));
     // the board sends a few-millisecond blip when you switch between hand and pen; drop it
     if (performance.now() - this.downAt < 15 && s.p.length <= 4) {

@@ -181,6 +181,7 @@ export class Viewer {
     if (anchor) this.restore(anchor);
     for (const P of this.pages) if (P.ink || P.hl) this.hooks.resize(P);
     this.pump();
+    if (this.hooks.zoomed) this.hooks.zoomed(); // the measuring tools' scales follow the zoom
   }
 
   sizePage(P) {

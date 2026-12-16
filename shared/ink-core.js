@@ -1375,4 +1375,753 @@ function historyKey(e) {
   return null;
 }
 
-export { makeLaser, showLaser, textAt, selectTo, clearTextSel, copyTextSel, makeTyping, isNote, notesGone, makeNote, applyErasers, pointInLoop, lassoPick, makeSelect, makeTimer, paletteColors, setPalette, fitLabels, periodPreset, cleanPeriods, loadPeriods, startPen, remapPeriods, makePeriodPicker, makeSettings, fitTools, makePopMenu, historyKey, seeThrough, hlInk, placeMenu, makeHlMenu, tint, pointerKind, inkStyle, paintStroke, liveStart, liveAdd, livePieces, liveEndPieces, paintPieces, liveLift, holdRepeat, confirmTap, flashBtn };   // @strip-inline
+
+/* ---------- Measuring tools: ruler, set square and protractor (both apps) ----------
+   Vector instruments that sit on the screen over the page, like real ones held on the board's glass: they stay put
+   when the page scrolls, and their scales follow the page zoom, so a centimetre on the ruler is a centimetre of the
+   document (A.pxPerInch()). A pen or highlighter stroke started on or near an edge runs along it: the straight
+   sides, the inside of the set square's cut-out and the protractor's curved rim. The middle of an instrument drags
+   it (two fingers on it turn it too); a band along each edge lets touches through to the page, so the pen can start
+   there. Ported from AllAboard's measuring tools (src/lib/measuringInstruments.ts there).
+
+   Geometry is in screen px. Every instrument has a pose: x, y = where its local origin is, rotation = degrees
+   clockwise on screen. Local shapes: ruler: origin at the 0 mark on its top edge, scale along +x, body down (+y);
+   set square: origin at the right angle, one leg along +x, the other up (-y); protractor: origin at the centre of
+   the baseline, scale bulging up (-y), arm angles counterclockwise from local +x like a printed protractor.
+
+   A: { pxPerInch() (screen px per inch of the document), tr(key, vars), undoZoom() (optional: the page's CSS zoom,
+        undone on the layer), canSnap(e) (would a stroke started by this hovering pointer run along an edge?),
+        addInk(lines) (optional: draw lines of screen points as ink, for Draw angle), onChange() (an instrument was
+        taken out or put away) }
+   Returns { toggle(kind), close(kind), isOut(kind), anyOut(), refresh(), startSnap(x, y, inkWidth), snap(x, y),
+             endSnap(), el } */
+function makeInstruments(A) {
+  var NS = 'http://www.w3.org/2000/svg', RAD = Math.PI / 180, SNAP_PX = 22, HOLE = 0.4;
+  var KINDS = ['ruler', 'setSquare', 'protractor'];
+  var NAMES = { ruler: 'ruler', setSquare: 'set_square', protractor: 'protractor' };
+  var TICK = '#0f172a', BODY_FILL = 'rgba(186, 230, 253, 0.42)', BODY_STROKE = '#0369a1';
+  var ARM_A = '#0284c7', ARM_B = '#ea580c', TICK_LENGTHS = [0.32, 0.22, 0.15, 0.11, 0.08];
+  var out = {}, views = {}, snapping = null, hot = null, lastInch = 0;
+
+  function T(k, v) { return A.tr(k, v); }
+  function assign(o, extra) {
+    var r = {}, k;
+    for (k in o) r[k] = o[k];
+    for (k in extra) r[k] = extra[k];
+    return r;
+  }
+  function V(x, y) { return { x: x, y: y }; }
+
+  /* ----- geometry ----- */
+  function unitSize(unit) { var inch = A.pxPerInch(); return unit === 'in' ? inch : inch / 2.54; }
+  function unitSteps(unit) { return unit === 'cm' ? [1, 0.5, 0.1] : [1, 0.5, 0.25, 0.125, 0.0625]; }
+  function normDeg(d) { d = d % 360; return d < 0 ? d + 360 : d + 0; }
+  function toWorld(p, q) {
+    var c = Math.cos(p.rotation * RAD), s = Math.sin(p.rotation * RAD);
+    return V(p.x + q.x * c - q.y * s, p.y + q.x * s + q.y * c);
+  }
+  function toLocal(p, q) {
+    var c = Math.cos(p.rotation * RAD), s = Math.sin(p.rotation * RAD), dx = q.x - p.x, dy = q.y - p.y;
+    return V(dx * c + dy * s, -dx * s + dy * c);
+  }
+  function rotateVec(v, deg) {
+    var c = Math.cos(deg * RAD), s = Math.sin(deg * RAD);
+    return V(v.x * c - v.y * s, v.x * s + v.y * c);
+  }
+  function rotateAbout(p, pivot, rotation) {   // turn to `rotation` with `pivot` staying where it is
+    var off = rotateVec(V(p.x - pivot.x, p.y - pivot.y), rotation - p.rotation);
+    return assign(p, { x: pivot.x + off.x, y: pivot.y + off.y, rotation: normDeg(rotation) });
+  }
+  function snapRotation(deg) {   // whole degrees, pulled onto 0, 15, 30, 45… when within 2.5°
+    var near = Math.round(deg / 15) * 15;
+    return Math.abs(deg - near) <= 2.5 ? normDeg(near) : normDeg(Math.round(deg));
+  }
+  function displayAngle(rotation) { return normDeg(Math.round(-rotation)); }   // counterclockwise, like a textbook
+  function rulerMargin(i) { return i.width * 0.2; }
+  function sqHeight(i) { return i.variant === '45' ? i.size : i.size * Math.tan(30 * RAD); }
+  function sqInradius(i) { var h = sqHeight(i); return (i.size * h) / (i.size + h + Math.hypot(i.size, h)); }
+  function sqHole(i, grow) {   // the cut-out, the outline scaled about the point inside it (grown by `grow` px)
+    var r = sqInradius(i), k = Math.max(0, (HOLE * r + (grow || 0)) / r);
+    return outline(i).map(function (p) { return V(r + (p.x - r) * k, -r + (p.y + r) * k); });
+  }
+  function outline(i) {
+    if (i.kind === 'ruler') {
+      var m = rulerMargin(i);
+      return [V(-m, 0), V(i.length + m, 0), V(i.length + m, i.width), V(-m, i.width)];
+    }
+    if (i.kind === 'setSquare') return [V(0, 0), V(i.size, 0), V(0, -sqHeight(i))];
+    var pts = [], steps = i.full ? 96 : 48, sweep = i.full ? 360 : 180;
+    for (var k = 0; k <= steps; k++) {
+      if (i.full && k === steps) break;
+      var a = (k / steps) * sweep * RAD;
+      pts.push(V(Math.cos(a) * i.radius, -Math.sin(a) * i.radius));
+    }
+    return pts;
+  }
+  function pivot(i) {   // what it turns about
+    if (i.kind === 'ruler') return V(i.length / 2, i.width / 2);
+    if (i.kind === 'setSquare') return V(i.size / 3, -sqHeight(i) / 3);
+    return V(0, 0);
+  }
+  function localEdges(i) {   // straight pen edges as [a, b]: the ruler's four sides, the set square's three, the protractor's baseline
+    if (i.kind === 'ruler') {
+      var m = rulerMargin(i), L = i.length + m, w = i.width;
+      return [[V(-m, 0), V(L, 0)], [V(-m, w), V(L, w)], [V(-m, w), V(-m, 0)], [V(L, 0), V(L, w)]];
+    }
+    if (i.kind === 'setSquare') {
+      var h = sqHeight(i);
+      return [[V(0, 0), V(i.size, 0)], [V(i.size, 0), V(0, -h)], [V(0, -h), V(0, 0)]];
+    }
+    return i.full ? [] : [[V(-i.radius, 0), V(i.radius, 0)]];
+  }
+  function centroid(pts) {
+    var x = 0, y = 0;
+    pts.forEach(function (p) { x += p.x; y += p.y; });
+    return V(x / pts.length, y / pts.length);
+  }
+  function outwardNormal(a, b, inside) {
+    var dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy) || 1, n = V(dy / len, -dx / len);
+    var mid = V((a.x + b.x) / 2, (a.y + b.y) / 2);
+    if ((inside.x - mid.x) * n.x + (inside.y - mid.y) * n.y > 0) n = V(-n.x, -n.y);
+    return n;
+  }
+  function insidePoint(i) { return i.kind === 'protractor' ? V(0, -i.radius / 2) : centroid(outline(i)); }
+  /* pen edges in screen px: { line: 1, a, b, normal } (normal points away from the plastic) or
+     { arc: 1, center, radius, from, sweep } (clockwise on screen from `from` degrees; the plastic is inside) */
+  function edges(i) {
+    var inside = insidePoint(i);
+    function line(a, b, n) { return { line: 1, a: toWorld(i, a), b: toWorld(i, b), normal: rotateVec(n, i.rotation) }; }
+    var list = localEdges(i).map(function (e) { return line(e[0], e[1], outwardNormal(e[0], e[1], inside)); });
+    if (i.kind === 'setSquare') {   // the cut-out: ink goes into the hole
+      var hole = sqHole(i), r = sqInradius(i);
+      for (var k = 0; k < hole.length; k++) {
+        var a = hole[k], b = hole[(k + 1) % hole.length], n = outwardNormal(a, b, V(r, -r));
+        list.push(line(a, b, V(-n.x, -n.y)));
+      }
+    }
+    if (i.kind === 'protractor')
+      list.push({ arc: 1, center: V(i.x, i.y), radius: i.radius, from: i.full ? i.rotation : i.rotation - 180, sweep: i.full ? 360 : 180 });
+    return list;
+  }
+  function arcAngle(e, p) {   // degrees along the arc (0..sweep) of the point nearest p
+    var along = normDeg(Math.atan2(p.y - e.center.y, p.x - e.center.x) / RAD - e.from);
+    if (e.sweep >= 360 || along <= e.sweep) return along;
+    return along - e.sweep < 360 - along ? e.sweep : 0;
+  }
+  function arcPoint(e, along, radius) {
+    var a = (e.from + along) * RAD;
+    return V(e.center.x + Math.cos(a) * radius, e.center.y + Math.sin(a) * radius);
+  }
+  function edgeDistance(e, p) {
+    if (e.arc) { var q = arcPoint(e, arcAngle(e, p), e.radius); return { d: Math.hypot(p.x - q.x, p.y - q.y) }; }
+    var dx = e.b.x - e.a.x, dy = e.b.y - e.a.y, len2 = dx * dx + dy * dy || 1;
+    var t = Math.max(0, Math.min(1, ((p.x - e.a.x) * dx + (p.y - e.a.y) * dy) / len2));
+    return { d: Math.hypot(p.x - (e.a.x + t * dx), p.y - (e.a.y + t * dy)), t: t };
+  }
+  function findEdge(p, tolerance) {
+    var best = null, bestD = tolerance;
+    KINDS.forEach(function (k) {
+      if (!out[k]) return;
+      edges(out[k]).forEach(function (e) {
+        var d = edgeDistance(e, p).d;
+        if (d <= bestD) { best = e; bestD = d; }
+      });
+    });
+    return best;
+  }
+  function snapTo(e, p, offset) {   // the point on the edge nearest p, pushed `offset` px off the plastic
+    if (e.arc) return arcPoint(e, arcAngle(e, p), e.radius + offset);
+    var t = edgeDistance(e, p).t;
+    return V(e.a.x + t * (e.b.x - e.a.x) + e.normal.x * offset, e.a.y + t * (e.b.y - e.a.y) + e.normal.y * offset);
+  }
+  function edgeBand(i) {   // how far in from each pen edge touches still reach the page
+    if (i.kind === 'ruler') return Math.min(SNAP_PX, i.width * 0.3);
+    if (i.kind === 'setSquare') return Math.min(SNAP_PX, (1 - HOLE) * sqInradius(i) * 0.3);
+    return Math.min(SNAP_PX, i.radius * 0.18);
+  }
+  function lineIntersect(p1, d1, p2, d2) {
+    var cross = d1.x * d2.y - d1.y * d2.x;
+    if (Math.abs(cross) < 1e-9) return null;
+    var t = ((p2.x - p1.x) * d2.y - (p2.y - p1.y) * d2.x) / cross;
+    return V(p1.x + d1.x * t, p1.y + d1.y * t);
+  }
+  function dragArea(i, band) {   // the part of the body that drags it: the outline pulled in from each pen edge
+    var ol = outline(i);
+    if (i.kind === 'protractor') {
+      var r = Math.max(i.radius - band, i.radius * 0.5), steps = i.full ? 96 : 48, pts = [], k, a;
+      if (i.full) {
+        for (k = 0; k < steps; k++) { a = (k / steps) * 2 * Math.PI; pts.push(V(Math.cos(a) * r, -Math.sin(a) * r)); }
+        return pts;
+      }
+      var a0 = Math.asin(Math.min(band, r * 0.5) / r);
+      for (k = 0; k <= steps; k++) { a = a0 + (k / steps) * (Math.PI - 2 * a0); pts.push(V(Math.cos(a) * r, -Math.sin(a) * r)); }
+      return pts;
+    }
+    var pen = localEdges(i), inside = centroid(ol), n = ol.length;
+    function same(p, q) { return Math.abs(p.x - q.x) + Math.abs(p.y - q.y) < 1e-6; }
+    function isPen(a, b) { return pen.some(function (e) { return (same(e[0], a) && same(e[1], b)) || (same(e[0], b) && same(e[1], a)); }); }
+    var lines = ol.map(function (a, k) {
+      var b = ol[(k + 1) % n], shift = isPen(a, b) ? band : 0, o = outwardNormal(a, b, inside);
+      return { p: V(a.x - o.x * shift, a.y - o.y * shift), d: V(b.x - a.x, b.y - a.y) };
+    });
+    return ol.map(function (p, k) { return lineIntersect(lines[(k - 1 + n) % n].p, lines[(k - 1 + n) % n].d, lines[k].p, lines[k].d) || p; });
+  }
+  function fmt(v) { return Number.isInteger(v) ? String(v) : String(Math.round(v * 100) / 100); }
+  function firstAtLeast(list, f) { for (var k = 0; k < list.length; k++) if (f(list[k])) return list[k]; return 1000; }
+  /* ruler ticks along `length` px: finer marks only when they are 5 px apart, labels only when they have room */
+  function rulerTicks(length, unit) {
+    var size = unitSize(unit), all = unitSteps(unit);
+    var steps = all.filter(function (s, k) { return k === 0 || s * size >= 5; });
+    var nice = [1, 2, 5, 10, 20, 50, 100, 200, 500];
+    var labelEvery = firstAtLeast(nice, function (n) { return n * size >= 22; });
+    var majorEvery = firstAtLeast(nice, function (n) { return n * size >= 5; });
+    var finest = steps.length > 1 ? steps[steps.length - 1] : majorEvery;
+    var count = Math.floor(length / (finest * size) + 1e-6), ticks = [];
+    function on(v, s) { return Math.abs(v / s - Math.round(v / s)) < 1e-6; }
+    for (var k = 0; k <= count; k++) {
+      var value = Math.round(k * finest * 1e6) / 1e6, level = -1;
+      for (var j = 0; j < steps.length; j++) if (on(value, steps[j])) { level = j; break; }
+      if (level < 0) level = steps.length - 1;
+      if (level === 0 && !on(value, majorEvery)) continue;
+      ticks.push({ pos: value * size, level: level, label: level === 0 && on(value, labelEvery) ? fmt(value) : null });
+    }
+    return ticks;
+  }
+  function protractorTicks(radius, full) {
+    var perDeg = radius * RAD, levels = [10, 5, 1].filter(function (s, k) { return k === 0 || s * perDeg >= 4; });
+    var labelEvery = 10 * perDeg >= 20 ? 10 : 30 * perDeg >= 20 ? 30 : 90, finest = levels[levels.length - 1], ticks = [];
+    for (var d = 0; d <= (full ? 359 : 180); d += finest) {
+      var level = 0;
+      while (level < levels.length - 1 && d % levels[level] !== 0) level++;
+      ticks.push({ pos: d, level: level, label: d % labelEvery === 0 ? String(d) : null });
+    }
+    return ticks;
+  }
+  function armAngle(i, p) {   // a screen point to an arm angle: whole degrees, kept on the scale
+    var l = toLocal(i, p), deg = Math.atan2(-l.y, l.x) / RAD;
+    if (i.full) return Math.round(normDeg(deg)) % 360;
+    if (deg >= 0) return Math.round(deg);
+    return deg > -90 ? 0 : 180;
+  }
+  function reading(i) { return i.full ? normDeg(i.armB - i.armA) : Math.abs(i.armB - i.armA); }
+  function armPoint(i, angle, dist) { return toWorld(i, V(Math.cos(angle * RAD) * dist, -Math.sin(angle * RAD) * dist)); }
+  function angleInk(i) {   // both arms and a small arc between them, as lines of screen points
+    var c = V(i.x, i.y), sweep = reading(i), start = i.full ? i.armA : Math.min(i.armA, i.armB);
+    var lines = [i.armA, i.armB].map(function (angle) { var tip = armPoint(i, angle, i.radius); return [c.x, c.y, tip.x, tip.y]; });
+    if (sweep > 0) {
+      var arc = [], steps = Math.max(2, Math.ceil(sweep / 4)), ar = Math.max(i.radius * 0.18, 12);
+      for (var k = 0; k <= steps; k++) { var p = armPoint(i, start + (sweep * k) / steps, ar); arc.push(p.x, p.y); }
+      lines.push(arc);
+    }
+    return lines;
+  }
+  function create(kind) {
+    var W = innerWidth, H = innerHeight;
+    var cx = W / 2, cy = H / 2, fit = Math.min(W, H), u = unitSize('cm');
+    if (kind === 'ruler') {
+      var length = Math.max(u, Math.round((W * 0.5) / u) * u);
+      return { kind: kind, unit: 'cm', length: length, width: 72, x: cx - length / 2, y: cy - 36, rotation: 0 };
+    }
+    if (kind === 'setSquare') {
+      var sq = { kind: kind, unit: 'cm', variant: '45', size: Math.max(2 * u, Math.round((fit * 0.42) / u) * u), x: 0, y: 0, rotation: 0 };
+      var pv = pivot(sq);
+      return assign(sq, { x: cx - pv.x, y: cy - pv.y });
+    }
+    var radius = Math.max(60, fit * 0.3);
+    return { kind: kind, radius: radius, full: false, armA: 0, armB: 60, x: cx, y: cy + radius / 2, rotation: 0 };
+  }
+  function convexHull(points) {
+    var pts = points.slice().sort(function (a, b) { return a.x - b.x || a.y - b.y; });
+    if (pts.length < 3) return pts;
+    function cross(o, a, b) { return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x); }
+    var lower = [], upper = [], k;
+    for (k = 0; k < pts.length; k++) {
+      while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], pts[k]) <= 0) lower.pop();
+      lower.push(pts[k]);
+    }
+    for (k = pts.length - 1; k >= 0; k--) {
+      while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], pts[k]) <= 0) upper.pop();
+      upper.push(pts[k]);
+    }
+    return lower.slice(0, -1).concat(upper.slice(0, -1));
+  }
+  /* where to centre a box (half size hw × hh) just clear of the convex `hull`, as close to `from` as it can */
+  function placeBeside(hull, from, hw, hh, gap, dirs, prefer) {
+    var axes = [V(1, 0), V(0, 1)];
+    for (var k = 0; k < hull.length; k++) {
+      var a = hull[k], b = hull[(k + 1) % hull.length], len = Math.hypot(b.x - a.x, b.y - a.y);
+      if (len > 1e-9) axes.push(V((b.y - a.y) / len, -(b.x - a.x) / len));
+    }
+    var spans = axes.map(function (ax) {
+      var lo = Infinity, hi = -Infinity;
+      hull.forEach(function (p) { var v = p.x * ax.x + p.y * ax.y; lo = Math.min(lo, v); hi = Math.max(hi, v); });
+      return { ax: ax, lo: lo, hi: hi, e: hw * Math.abs(ax.x) + hh * Math.abs(ax.y) };
+    });
+    var best = from, bestScore = Infinity;
+    dirs.forEach(function (d) {
+      var t = Infinity;
+      for (var j = 0; j < spans.length; j++) {
+        var s = spans[j], c = from.x * s.ax.x + from.y * s.ax.y, v = d.x * s.ax.x + d.y * s.ax.y;
+        if (c - s.e >= s.hi + gap || c + s.e <= s.lo - gap) { t = 0; break; }
+        if (v > 1e-9) t = Math.min(t, (s.hi + gap + s.e - c) / v);
+        else if (v < -1e-9) t = Math.min(t, (s.lo - gap - s.e - c) / v);
+      }
+      if (!isFinite(t)) return;
+      var score = t + prefer(d);
+      if (score < bestScore) { bestScore = score; best = V(from.x + d.x * t, from.y + d.y * t); }
+    });
+    return best;
+  }
+  function handleSpots(i) {   // where the turn and resize knobs sit, local coordinates
+    if (i.kind === 'ruler') return { rotate: V(i.length + rulerMargin(i) + 36, i.width / 2) };
+    if (i.kind === 'setSquare') return { rotate: V(0, -sqHeight(i) - 30), resize: V(i.size + 28, 0) };
+    var r = i.radius;
+    return i.full ? { rotate: V(0, r * 0.45), resize: V(0, -r * 0.45) } : { rotate: V(r * 0.72, 40), resize: V(-r * 0.72, 40) };
+  }
+
+  /* ----- drawing ----- */
+  function el(tag, attrs, parent) {
+    var e = document.createElementNS(NS, tag);
+    for (var k in attrs) e.setAttribute(k, attrs[k]);
+    if (parent) parent.appendChild(e);
+    return e;
+  }
+  function ring(pts) { return 'M ' + pts.map(function (p) { return p.x.toFixed(2) + ' ' + p.y.toFixed(2); }).join(' L ') + ' Z'; }
+  function n2(v) { return Math.round(v * 100) / 100; }
+  function line(x1, y1, x2, y2, extra) {
+    return '<line x1="' + n2(x1) + '" y1="' + n2(y1) + '" x2="' + n2(x2) + '" y2="' + n2(y2) + '"' + (extra || '') + '/>';
+  }
+  function text(x, y, s, extra) { return '<text x="' + n2(x) + '" y="' + n2(y) + '"' + (extra || '') + '>' + s + '</text>'; }
+  function edgePath(e) {
+    if (e.line) return 'M ' + e.a.x + ' ' + e.a.y + ' L ' + e.b.x + ' ' + e.b.y;
+    var r = e.radius;
+    function at(deg) { return V(e.center.x + Math.cos(deg * RAD) * r, e.center.y + Math.sin(deg * RAD) * r); }
+    var a = at(e.from), b;
+    if (e.sweep >= 360) { b = at(e.from + 180); return 'M ' + a.x + ' ' + a.y + ' A ' + r + ' ' + r + ' 0 1 1 ' + b.x + ' ' + b.y + ' A ' + r + ' ' + r + ' 0 1 1 ' + a.x + ' ' + a.y; }
+    b = at(e.from + e.sweep);
+    return 'M ' + a.x + ' ' + a.y + ' A ' + r + ' ' + r + ' 0 ' + (e.sweep > 180 ? 1 : 0) + ' 1 ' + b.x + ' ' + b.y;
+  }
+
+  var layer = document.createElement('div');
+  layer.id = 'ob-instruments';
+  var svg = el('svg', { 'aria-hidden': 'false' }, layer);
+  var hotPath = el('path', { fill: 'none', stroke: '#f59e0b', 'stroke-width': 3, 'stroke-linecap': 'round', 'pointer-events': 'none' });
+  document.body.appendChild(layer);
+
+  /* a round grab handle: a bigger see-through target for fingers, the knob, and a glyph */
+  function knob(parent, r, fill, label, cursor, glyph) {
+    var g = el('g', { class: 'ob-knob', 'aria-label': label, role: 'button', style: 'cursor:' + cursor }, parent);
+    el('circle', { r: r + 10, fill: 'transparent', 'pointer-events': 'all' }, g);
+    el('circle', { r: r, fill: fill, stroke: '#fff', 'stroke-width': 2, 'pointer-events': 'none' }, g);
+    if (glyph === 'rotate')
+      el('path', { d: 'M 5.5 0 A 5.5 5.5 0 1 1 0 -5.5 M -1 -8 L 1.5 -5.5 L -1 -3', fill: 'none', stroke: '#fff', 'stroke-width': 1.75, 'stroke-linecap': 'round', 'pointer-events': 'none' }, g);
+    if (glyph === 'resize')
+      g._glyph = el('path', { d: 'M -5.5 0 L 5.5 0 M -3 -2.5 L -5.5 0 L -3 2.5 M 3 -2.5 L 5.5 0 L 3 2.5', fill: 'none', stroke: '#fff', 'stroke-width': 1.75, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'pointer-events': 'none' }, g);
+    return g;
+  }
+  function place(g, p) { g.setAttribute('transform', 'translate(' + n2(p.x) + ' ' + n2(p.y) + ')'); }
+
+  function chipButton(chip, act) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.dataset.act = act;
+    chip.appendChild(b);
+    return b;
+  }
+  function makeView(kind) {
+    var v = { kind: kind };
+    v.g = el('g', { 'data-instrument': kind, role: 'group', tabindex: 0, class: 'ob-inst' }, svg);
+    v.body = el('path', { 'fill-rule': 'evenodd', fill: BODY_FILL, stroke: BODY_STROKE, 'stroke-width': 1.25, 'stroke-linejoin': 'round', 'pointer-events': 'none', class: 'ob-inst-body' }, v.g);
+    v.drag = el('path', { 'fill-rule': 'evenodd', fill: 'transparent', 'pointer-events': 'all', class: 'ob-inst-drag', style: 'cursor:grab' }, v.g);
+    v.deco = el('g', { 'pointer-events': 'none', 'font-family': 'Inter, system-ui, sans-serif' }, v.g);
+    gesture(v.drag, kind, 'move');
+    if (kind === 'ruler') {
+      v.stretch = el('g', { 'aria-label': T('inst_stretch'), style: 'cursor:ew-resize' }, v.g);
+      v.stretchHit = el('rect', { fill: 'transparent', 'pointer-events': 'all' }, v.stretch);
+      v.stretchBar = el('rect', { fill: '#0369a1', opacity: 0.7, rx: 2.5, width: 5, 'pointer-events': 'none' }, v.stretch);
+      gesture(v.stretch, kind, 'length');
+    }
+    if (kind === 'protractor') {
+      v.armLines = el('g', { 'pointer-events': 'none' }, v.g);
+      v.centre = el('g', { 'aria-label': T('inst_move_centre'), style: 'cursor:move' }, v.g);
+      el('circle', { r: 14, fill: 'transparent', 'pointer-events': 'all' }, v.centre);
+      el('circle', { r: 3, fill: '#0f172a', 'pointer-events': 'none' }, v.centre);
+      el('path', { d: 'M -9 0 L 9 0 M 0 -9 L 0 9', stroke: '#0f172a', 'stroke-width': 1, 'pointer-events': 'none' }, v.centre);
+      gesture(v.centre, kind, 'move');
+      v.armA = knob(v.g, 11, ARM_A, T('inst_arm_a'), 'grab');
+      v.armB = knob(v.g, 11, ARM_B, T('inst_arm_b'), 'grab');
+      [['armA', v.armA], ['armB', v.armB]].forEach(function (a) {
+        a[1].setAttribute('role', 'slider');
+        a[1].setAttribute('tabindex', 0);
+        a[1].setAttribute('aria-valuemin', 0);
+        gesture(a[1], kind, a[0]);
+        a[1].addEventListener('keydown', function (e) { armKey(a[0], e); });
+      });
+    }
+    if (kind !== 'ruler') {
+      v.resize = knob(v.g, 11, '#0f766e', T(kind === 'setSquare' ? 'inst_resize_sq' : 'inst_resize_pr'), kind === 'setSquare' ? 'ew-resize' : 'nwse-resize', 'resize');
+      gesture(v.resize, kind, kind === 'setSquare' ? 'size' : 'radius');
+    }
+    v.rotate = knob(v.g, 13, '#2563eb', T('inst_turn_' + NAMES[kind]), 'grab', 'rotate');
+    gesture(v.rotate, kind, 'rotate');
+    v.g.addEventListener('keydown', function (e) { if (e.target === v.g) instKey(kind, e); });
+
+    // the small bar beside it: a readout, its options and a close button
+    v.chip = document.createElement('div');
+    v.chip.className = 'ob-inst-chip';
+    v.chip.setAttribute('role', 'toolbar');
+    v.readout = document.createElement('span');
+    v.readout.className = 'ob-inst-read';
+    v.chip.appendChild(v.readout);
+    if (kind === 'protractor') {
+      v.readout.setAttribute('aria-live', 'polite');
+      v.fullBtn = chipButton(v.chip, 'inst-full');
+      v.fullBtn.addEventListener('click', function () {
+        var i = out.protractor, full = !i.full;
+        function clamp(a) { return full ? a : Math.max(0, Math.min(180, a > 270 ? 0 : a)); }
+        set('protractor', assign(i, { full: full, armA: clamp(i.armA), armB: clamp(i.armB) }));
+      });
+      if (A.addInk) {
+        v.inkBtn = chipButton(v.chip, 'inst-ink');
+        v.inkBtn.addEventListener('click', function () { if (out.protractor) A.addInk(angleInk(out.protractor)); });
+      }
+    } else {
+      if (kind === 'setSquare') {
+        v.variantBtn = chipButton(v.chip, 'inst-variant');
+        v.variantBtn.addEventListener('click', function () {
+          var i = out.setSquare;
+          set('setSquare', assign(i, { variant: i.variant === '45' ? '30-60' : '45' }));
+        });
+      }
+      v.unitBtn = chipButton(v.chip, 'inst-unit');
+      v.unitBtn.addEventListener('click', function () {
+        var i = out[kind], unit = i.unit === 'cm' ? 'in' : 'cm';
+        if (kind === 'ruler') {
+          var size = unitSize(unit), pv = toWorld(i, pivot(i));
+          var next = assign(i, { unit: unit, length: Math.max(size, Math.round(i.length / size) * size) });
+          var moved = toWorld(next, pivot(next));
+          set(kind, assign(next, { x: next.x + pv.x - moved.x, y: next.y + pv.y - moved.y }));
+        } else set(kind, assign(i, { unit: unit }));
+      });
+    }
+    v.closeBtn = chipButton(v.chip, 'inst-close');
+    v.closeBtn.textContent = '×';
+    v.closeBtn.addEventListener('click', function () { close(kind); });
+    v.chip.addEventListener('pointerdown', function (e) { e.stopPropagation(); });
+    layer.appendChild(v.chip);
+    return v;
+  }
+
+  function drawRuler(v, i) {
+    var w = i.width, m = rulerMargin(i), h = '', labels = '';
+    rulerTicks(i.length, i.unit).forEach(function (t) {
+      var len = w * TICK_LENGTHS[t.level];
+      h += line(t.pos, 0, t.pos, len, ' stroke-width="' + (t.level === 0 ? 1.2 : 0.9) + '"');
+      h += line(t.pos, w, t.pos, w - len * 0.6, ' stroke-width="0.8"');
+      if (t.label) labels += text(t.pos, w * TICK_LENGTHS[0] + 11.5, t.label);
+    });
+    v.deco.innerHTML = '<g stroke="' + TICK + '">' + h + '</g><g fill="' + TICK + '" font-size="11" font-weight="600" text-anchor="middle">' + labels +
+      text(i.length + m * 0.5, w * 0.72, T('unit_' + i.unit), ' font-size="10" fill="#0369a1"') + '</g>';
+    v.stretchHit.setAttribute('x', n2(i.length + m * 0.15));
+    v.stretchHit.setAttribute('y', n2(w * 0.3));
+    v.stretchHit.setAttribute('width', n2(m * 0.7));
+    v.stretchHit.setAttribute('height', n2(w * 0.4));
+    v.stretchBar.setAttribute('x', n2(i.length + m * 0.5 - 2.5));
+    v.stretchBar.setAttribute('y', n2(w * 0.36));
+    v.stretchBar.setAttribute('height', n2(w * 0.16));
+  }
+  function drawSetSquare(v, i) {
+    var h = sqHeight(i), along = rulerTicks(i.size * 0.92, i.unit), up = rulerTicks(h * 0.92, i.unit), s = '', labels = '';
+    function len(level) { return Math.min(i.size * 0.06, 16) * (TICK_LENGTHS[level] / TICK_LENGTHS[0]); }
+    along.forEach(function (t) {
+      s += line(t.pos, 0, t.pos, -len(t.level), ' stroke-width="' + (t.level === 0 ? 1.2 : 0.9) + '"');
+      if (t.label && t.pos > 0) labels += text(t.pos, -len(0) - 3.7, t.label, ' text-anchor="middle"');
+    });
+    up.forEach(function (t) {
+      s += line(0, -t.pos, len(t.level), -t.pos, ' stroke-width="' + (t.level === 0 ? 1.2 : 0.9) + '"');
+      if (t.label && t.pos > 0) labels += text(len(0) + 3.2, -t.pos + 3.7, t.label);
+    });
+    var corner = Math.min(14, i.size * 0.06);
+    s += '<polyline points="' + n2(corner) + ',0 ' + n2(corner) + ',' + n2(-corner) + ' 0,' + n2(-corner) + '" fill="none" stroke-width="1"/>';
+    var far = i.variant === '45' ? '45°' : '30°', top = i.variant === '45' ? '45°' : '60°';
+    labels += text(i.size * 0.78, -h * 0.06, far, ' fill="#0369a1" font-size="10"') + text(i.size * 0.035, -h * 0.8, top, ' fill="#0369a1" font-size="10"');
+    if (Math.hypot(i.size, h) > 160) {   // the units, on the rim halfway between the long edge and the cut-out
+      var holeTop = sqHole(i)[2];
+      var at = V((i.size / 2 + holeTop.x + (i.size - holeTop.x) * 0.5) / 2, (-h / 2 + holeTop.y - holeTop.y * 0.5) / 2);
+      labels += text(at.x, at.y, T('unit_' + i.unit), ' transform="rotate(' + n2(-Math.atan2(h, i.size) / RAD) + ' ' + n2(at.x) + ' ' + n2(at.y) + ')" dominant-baseline="middle" text-anchor="middle" fill="#0369a1" font-size="10"');
+    }
+    v.deco.innerHTML = '<g stroke="' + TICK + '">' + s + '</g><g fill="' + TICK + '" font-size="10.5" font-weight="600">' + labels + '</g>';
+  }
+  function drawProtractor(v, i) {
+    var r = i.radius, lens = [0.11, 0.075, 0.045], s = '', labels = '', ticks = protractorTicks(r, i.full);
+    function polar(deg, d) { return V(Math.cos(deg * RAD) * d, -Math.sin(deg * RAD) * d); }
+    ticks.forEach(function (t) {
+      var a = polar(t.pos, r), b = polar(t.pos, r * (1 - lens[t.level]));
+      s += line(a.x, a.y, b.x, b.y, ' stroke-width="' + (t.level === 0 ? 1.1 : 0.8) + '"');
+      if (!t.label) return;
+      var p = polar(t.pos, r * (1 - lens[0]) - 9.5);
+      labels += text(p.x, p.y + 3.5, t.label);
+      if (!i.full && r >= 130) { var q = polar(t.pos, r * 0.62 + 9); labels += text(q.x, q.y + 3.5, String(180 - t.pos), ' fill="#64748b" font-weight="500" font-size="8.5"'); }
+    });
+    var ir = r * 0.62;
+    s += i.full ? '<circle r="' + n2(ir) + '" stroke-width="0.8"/>' : '<path d="M ' + n2(ir) + ' 0 A ' + n2(ir) + ' ' + n2(ir) + ' 0 0 0 ' + n2(-ir) + ' 0" stroke-width="0.8"/>';
+    s += line(-r, 0, r, 0, ' stroke-width="0.8"');
+    var read = reading(i), start = i.full ? i.armA : Math.min(i.armA, i.armB), sr = r * 0.24, extra = '';
+    if (read > 0 && read < 360) {
+      var s0 = polar(start, sr), s1 = polar(start + read, sr);
+      extra += '<path d="M 0 0 L ' + n2(s0.x) + ' ' + n2(s0.y) + ' A ' + n2(sr) + ' ' + n2(sr) + ' 0 ' + (read > 180 ? 1 : 0) + ' 0 ' + n2(s1.x) + ' ' + n2(s1.y) + ' Z" fill="rgba(234,88,12,0.18)" stroke="' + ARM_B + '" stroke-width="1"/>';
+    }
+    if (read > 0) { var la = polar(start + read / 2, r * 0.33); extra += text(la.x, la.y + 5, read + '°', ' font-size="14" font-weight="700" fill="#9a3412" text-anchor="middle"'); }
+    v.deco.innerHTML = '<g stroke="' + TICK + '" fill="none">' + s + '</g><g fill="' + TICK + '" font-size="10" text-anchor="middle" font-weight="600">' + labels + '</g>' + extra;
+    var arms = '';
+    [['armA', ARM_A], ['armB', ARM_B]].forEach(function (a) {
+      var tip = polar(i[a[0]], r + 18), k = v[a[0]];
+      arms += line(0, 0, tip.x, tip.y, ' stroke="' + a[1] + '" stroke-width="2"');
+      place(k, tip);
+      k.setAttribute('aria-valuemax', i.full ? 359 : 180);
+      k.setAttribute('aria-valuenow', i[a[0]]);
+      k.setAttribute('aria-valuetext', T('inst_degrees', { n: i[a[0]] }));
+    });
+    v.armLines.innerHTML = arms;
+  }
+
+  function render(kind) {
+    var i = out[kind], v = views[kind];
+    if (!i) {
+      if (v) { svg.removeChild(v.g); layer.removeChild(v.chip); delete views[kind]; }
+      return;
+    }
+    if (!v) v = views[kind] = makeView(kind);
+    var band = edgeBand(i), hole = i.kind === 'setSquare' ? sqHole(i) : null, holeArea = hole ? sqHole(i, band) : null;
+    v.g.setAttribute('transform', 'translate(' + n2(i.x) + ' ' + n2(i.y) + ') rotate(' + n2(i.rotation) + ')');
+    v.body.setAttribute('d', ring(outline(i)) + (hole ? ' ' + ring(hole) : ''));
+    v.drag.setAttribute('d', ring(dragArea(i, band)) + (holeArea ? ' ' + ring(holeArea) : ''));
+    if (kind === 'ruler') drawRuler(v, i);
+    else if (kind === 'setSquare') drawSetSquare(v, i);
+    else drawProtractor(v, i);
+    var spots = handleSpots(i);
+    place(v.rotate, spots.rotate);
+    if (v.resize) {
+      place(v.resize, spots.resize);
+      if (kind === 'protractor') v.resize._glyph.setAttribute('transform', 'rotate(' + (i.full ? 90 : 45) + ')');
+    }
+    var name = T(NAMES[kind]);
+    v.g.setAttribute('aria-label', kind === 'protractor' ? T('inst_label_pr', { n: reading(i) }) : T('inst_label', { name: name, n: displayAngle(i.rotation) }));
+    // the bar's words
+    v.chip.setAttribute('aria-label', T('inst_options', { name: name }));
+    v.closeBtn.setAttribute('aria-label', T('inst_put_away', { name: name }));
+    v.closeBtn.title = T('inst_put_away', { name: name });
+    if (kind === 'protractor') {
+      v.readout.textContent = '∠ ' + reading(i) + '°';
+      v.fullBtn.textContent = i.full ? '360°' : '180°';
+      v.fullBtn.title = T('inst_full_tip');
+      if (v.inkBtn) { v.inkBtn.textContent = T('inst_draw_angle'); v.inkBtn.title = T('inst_draw_angle_tip'); }
+    } else {
+      v.readout.textContent = displayAngle(i.rotation) + '°';
+      v.readout.title = T('inst_angle_tip');
+      v.unitBtn.textContent = T('unit_' + i.unit);
+      v.unitBtn.title = T('inst_unit_tip');
+      if (v.variantBtn) { v.variantBtn.textContent = i.variant === '45' ? '45°' : '30°/60°'; v.variantBtn.title = T('inst_variant_tip'); }
+    }
+    placeChip(v, i);
+  }
+  /* sit the bar right beside the instrument, clear of its body and knobs, however it is turned */
+  function placeChip(v, i) {
+    var W = innerWidth, H = innerHeight;
+    var shape = outline(i).map(function (p) { return toWorld(i, p); }), spots = handleSpots(i), pad = 24;
+    var xs = shape.map(function (p) { return p.x; }), ys = shape.map(function (p) { return p.y; });
+    if (Math.max.apply(null, xs) < 0 || Math.min.apply(null, xs) > W || Math.max.apply(null, ys) < 0 || Math.min.apply(null, ys) > H) { v.chip.hidden = true; return; }
+    v.chip.hidden = false;
+    [spots.rotate, spots.resize].forEach(function (s) {
+      if (!s) return;
+      var c = toWorld(i, s);
+      shape.push(V(c.x - pad, c.y - pad), V(c.x + pad, c.y - pad), V(c.x + pad, c.y + pad), V(c.x - pad, c.y + pad));
+    });
+    if (i.kind === 'protractor') {   // the arm knobs ride just outside the rim, wherever the arms point
+      var k = (i.radius + 32) / i.radius;
+      outline(i).forEach(function (p) { shape.push(toWorld(i, V(p.x * k, p.y * k))); });
+    }
+    var middle = toWorld(i, i.kind === 'protractor' ? (i.full ? V(0, 0) : V(0, -i.radius / 2)) : pivot(i));
+    var turn = i.rotation * RAD, dirs = [];
+    for (var d = 0; d < 16; d++) dirs.push(V(Math.cos((d * Math.PI) / 8), Math.sin((d * Math.PI) / 8)));
+    dirs.push(V(Math.sin(turn), -Math.cos(turn)), V(-Math.sin(turn), Math.cos(turn)));
+    var w = v.chip.offsetWidth || 160, h = v.chip.offsetHeight || 40;
+    var c = placeBeside(convexHull(shape), middle, w / 2, h / 2, 10, dirs, function (dir) { return dir.y > 0.3 ? 24 : 0; });
+    v.chip.style.left = Math.round(Math.max(8, Math.min(W - w - 8, c.x - w / 2))) + 'px';
+    v.chip.style.top = Math.round(Math.max(8, Math.min(H - h - 8, c.y - h / 2))) + 'px';
+  }
+
+  function set(kind, next) { if (out[kind]) { out[kind] = next; render(kind); } }
+  /* the page zoomed: keep the scales true (a ruler of 15 cm stays 15 cm long) and redraw */
+  function refresh() {
+    var z = A.undoZoom ? A.undoZoom() : 1, inch = A.pxPerInch();
+    layer.style.zoom = z === 1 ? '' : String(1 / z);
+    svg.setAttribute('width', innerWidth);
+    svg.setAttribute('height', innerHeight);
+    if (lastInch && Math.abs(inch - lastInch) > 1e-6) {
+      var k = inch / lastInch;
+      ['ruler', 'setSquare'].forEach(function (kind) {
+        var i = out[kind];
+        if (!i) return;
+        var pv = toWorld(i, pivot(i)), next = kind === 'ruler' ? assign(i, { length: i.length * k }) : assign(i, { size: i.size * k });
+        var moved = toWorld(next, pivot(next));
+        out[kind] = assign(next, { x: next.x + pv.x - moved.x, y: next.y + pv.y - moved.y });
+      });
+    }
+    lastInch = inch;
+    KINDS.forEach(render);
+    layer.hidden = !anyOut();
+  }
+  function anyOut() { return KINDS.some(function (k) { return !!out[k]; }); }
+  function toggle(kind) { if (out[kind]) close(kind); else { out[kind] = create(kind); refresh(); if (A.onChange) A.onChange(); } }
+  function close(kind) {
+    if (!out[kind]) return;
+    delete out[kind];
+    Object.keys(gestures).forEach(function (id) { if (gestures[id].kind === kind) delete gestures[id]; });
+    refresh();
+    showHot(null);
+    if (A.onChange) A.onChange();
+  }
+
+  /* ----- dragging, turning and resizing ----- */
+  var gestures = {};   // pointerId -> { kind, mode, start, at }
+  var movers = {};     // kind -> { inst, ids, starts } for the body drag (one finger moves, two turn)
+  function screenPt(e) { return V(e.clientX, e.clientY); }   // client px are screen px; the layer undoes the page zoom
+  function rebase(kind) {
+    var ids = Object.keys(gestures).filter(function (id) { return gestures[id].kind === kind && gestures[id].mode === 'move'; }).slice(0, 2);
+    if (!ids.length || !out[kind]) { delete movers[kind]; return; }
+    movers[kind] = { inst: out[kind], ids: ids, starts: ids.map(function (id) { return gestures[id].at; }) };
+  }
+  function gesture(target, kind, mode) {
+    target.style.touchAction = 'none';
+    target.addEventListener('pointerdown', function (e) {
+      if ((e.pointerType === 'mouse' && e.button !== 0) || !out[kind]) return;
+      e.preventDefault();
+      e.stopPropagation();
+      try { target.setPointerCapture(e.pointerId); } catch (_) {}
+      gestures[e.pointerId] = { kind: kind, mode: mode, start: out[kind], from: screenPt(e), at: screenPt(e) };
+      if (mode === 'move') rebase(kind);
+    });
+    target.addEventListener('pointermove', function (e) { var g = gestures[e.pointerId]; if (g) { g.at = screenPt(e); moveGesture(g); } });
+    function end(e) {
+      var g = gestures[e.pointerId];
+      if (!g) return;
+      delete gestures[e.pointerId];
+      if (g.mode === 'move') rebase(g.kind);
+    }
+    target.addEventListener('pointerup', end);
+    target.addEventListener('pointercancel', end);
+  }
+  function moveGesture(g) {
+    var s = g.start, p = g.at, cur = out[g.kind];
+    if (!cur) return;
+    if (g.mode === 'rotate') {
+      var pv = toWorld(s, pivot(s));
+      var a0 = Math.atan2(g.from.y - pv.y, g.from.x - pv.x), a1 = Math.atan2(p.y - pv.y, p.x - pv.x);
+      set(g.kind, rotateAbout(s, pv, snapRotation(s.rotation + (a1 - a0) / RAD)));
+    } else if (g.mode === 'length') {
+      var size = unitSize(s.unit), lx = toLocal(s, p).x - rulerMargin(s) / 2;
+      set(g.kind, assign(s, { length: Math.max(size, Math.round(lx / size) * size) }));
+    } else if (g.mode === 'size') {
+      var u = unitSize(s.unit);
+      set(g.kind, assign(s, { size: Math.max(2 * u, Math.round(toLocal(s, p).x / u) * u) }));
+    } else if (g.mode === 'radius') {   // grow or shrink about the centre, in proportion to the pull
+      var d0 = Math.hypot(g.from.x - s.x, g.from.y - s.y) || 1, d1 = Math.hypot(p.x - s.x, p.y - s.y);
+      set(g.kind, assign(cur, { radius: Math.max(48, Math.round(s.radius * (d1 / d0))) }));
+    } else if (g.mode === 'armA' || g.mode === 'armB') {
+      var arm = {};
+      arm[g.mode] = armAngle(cur, p);
+      set(g.kind, assign(cur, arm));
+    } else {
+      var base = movers[g.kind];
+      if (!base) return;
+      var now = base.ids.map(function (id) { return gestures[id] && gestures[id].at; });
+      if (now.some(function (n) { return !n; })) return;
+      if (now.length === 1) { set(g.kind, assign(base.inst, { x: base.inst.x + now[0].x - base.starts[0].x, y: base.inst.y + now[0].y - base.starts[0].y })); return; }
+      // two fingers: turn with them about where they started, then follow their midpoint
+      var s0 = base.starts[0], s1 = base.starts[1], n0 = now[0], n1 = now[1];
+      var mid0 = V((s0.x + s1.x) / 2, (s0.y + s1.y) / 2), mid1 = V((n0.x + n1.x) / 2, (n0.y + n1.y) / 2);
+      var turn = (Math.atan2(n1.y - n0.y, n1.x - n0.x) - Math.atan2(s1.y - s0.y, s1.x - s0.x)) / RAD;
+      var turned = rotateAbout(base.inst, mid0, snapRotation(base.inst.rotation + turn));
+      set(g.kind, assign(turned, { x: turned.x + mid1.x - mid0.x, y: turned.y + mid1.y - mid0.y }));
+    }
+  }
+  /* keyboard: arrows move (Shift: further), [ and ] turn (Shift: 15°), + and − resize, Delete puts it away */
+  function instKey(kind, e) {
+    var i = out[kind], step = e.shiftKey ? 20 : 2, by = e.shiftKey ? 15 : 1, next = null, k = e.key, pv;
+    if (!i) return;
+    if (k === 'ArrowLeft') next = assign(i, { x: i.x - step });
+    else if (k === 'ArrowRight') next = assign(i, { x: i.x + step });
+    else if (k === 'ArrowUp') next = assign(i, { y: i.y - step });
+    else if (k === 'ArrowDown') next = assign(i, { y: i.y + step });
+    else if (k === '[' || k === '{' || k === ']' || k === '}') {
+      pv = toWorld(i, pivot(i));
+      next = rotateAbout(i, pv, Math.round(i.rotation) + (k === '[' || k === '{' ? -1 : 1) * by);
+    } else if (k === '+' || k === '=' || k === '-' || k === '_') {
+      var f = k === '+' || k === '=' ? 1.1 : 1 / 1.1, u;
+      pv = toWorld(i, pivot(i));
+      var grown = i.kind === 'ruler' ? assign(i, { width: i.width * f })
+        : i.kind === 'setSquare' ? assign(i, { size: Math.max(2 * (u = unitSize(i.unit)), Math.round((i.size * f) / u) * u) })
+        : assign(i, { radius: Math.max(48, i.radius * f) });
+      var moved = toWorld(grown, pivot(grown));
+      next = assign(grown, { x: grown.x + pv.x - moved.x, y: grown.y + pv.y - moved.y });
+    } else if (k === 'Delete' || k === 'Backspace') { e.preventDefault(); e.stopPropagation(); close(kind); return; }
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+    set(kind, next);
+  }
+  function armKey(arm, e) {
+    var i = out.protractor, k = e.key;
+    var by = (e.shiftKey ? 5 : 1) * (k === 'ArrowUp' || k === 'ArrowLeft' ? 1 : k === 'ArrowDown' || k === 'ArrowRight' ? -1 : 0);
+    if (!i || !by) return;
+    e.preventDefault();
+    e.stopPropagation();
+    var raw = i[arm] + by, next = {};
+    next[arm] = i.full ? normDeg(raw) : Math.max(0, Math.min(180, raw));
+    set('protractor', assign(i, next));
+  }
+
+  /* ----- the pen along an edge ----- */
+  function showHot(e) {
+    if (e === hot) return;
+    hot = e;
+    if (!e) { if (hotPath.parentNode) svg.removeChild(hotPath); return; }
+    hotPath.setAttribute('d', edgePath(e));
+    svg.appendChild(hotPath);
+  }
+  document.addEventListener('pointermove', function (e) {   // light up the edge a stroke started here would follow
+    if (!anyOut() || snapping) return;
+    showHot(e.buttons === 0 && (!A.canSnap || A.canSnap(e)) && !layer.contains(e.target) ? findEdge(V(e.clientX, e.clientY), SNAP_PX) : null);
+  }, { passive: true });
+  document.addEventListener('pointerleave', function () { showHot(null); });
+  window.addEventListener('resize', function () { if (anyOut()) refresh(); });
+  refresh();
+
+  return {
+    el: layer,
+    toggle: toggle,
+    close: close,
+    isOut: function (kind) { return !!out[kind]; },
+    anyOut: anyOut,
+    refresh: refresh,
+    /* a stroke starting at screen point (x, y): returns true if it will run along an edge */
+    startSnap: function (x, y, inkWidth) {
+      snapping = null;
+      var e = anyOut() ? findEdge(V(x, y), SNAP_PX) : null;
+      if (e) snapping = { edge: e, offset: inkWidth / 2 + 1 };
+      showHot(null);
+      return !!snapping;
+    },
+    /* where the pen tip goes: on the edge, just off the plastic (or the point itself when not snapping) */
+    snap: function (x, y) {
+      if (!snapping) return [x, y];
+      var q = snapTo(snapping.edge, V(x, y), snapping.offset);
+      return [q.x, q.y];
+    },
+    snapping: function () { return !!snapping; },
+    endSnap: function () { snapping = null; },
+  };
+}
+
+export { makeLaser, showLaser, textAt, selectTo, clearTextSel, copyTextSel, makeTyping, isNote, notesGone, makeNote, applyErasers, pointInLoop, lassoPick, makeSelect, makeTimer, paletteColors, setPalette, fitLabels, periodPreset, cleanPeriods, loadPeriods, startPen, remapPeriods, makePeriodPicker, makeSettings, fitTools, makePopMenu, historyKey, seeThrough, hlInk, placeMenu, makeHlMenu, tint, pointerKind, inkStyle, paintStroke, liveStart, liveAdd, livePieces, liveEndPieces, paintPieces, liveLift, holdRepeat, confirmTap, flashBtn, makeInstruments };   // @strip-inline

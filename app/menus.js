@@ -35,16 +35,17 @@ export function layoutClear() {
 }
 /* the toolbar and its popouts shrink to fit a short window, such as a laptop screen */
 export const fitToolbar = () =>
-  fitTools(bar, [fileMenu, clearMenu.el, pageMenu.el, hlMenu.el, periodPicker.el, ink.sel.els[0]], 1);
+  fitTools(bar, [fileMenu, clearMenu.el, pageMenu.el, measureMenu.el, hlMenu.el, periodPicker.el, ink.sel.els[0]], 1);
 
 /* Popout menus beside the toolbar. They open on a tap and stay open until a choice is tapped, a tap lands
    anywhere else, or Escape. Lifting the pen or finger never closes them. */
 export const fileMenu = $('#ob-filemenu');
-export let clearMenu, pageMenu, hlMenu, showFileMenu;
+export let clearMenu, pageMenu, hlMenu, measureMenu, showFileMenu;
 let file, placeFileMenu;
 export function initMenus() {
   clearMenu = makePopMenu($('#ob-clearmenu'), $('[data-act="clear"]', bar), bar, () => closeMenus('clear'));
   pageMenu = makePopMenu($('#ob-pagemenu'), pagesBtn, bar, () => closeMenus('pages'));
+  measureMenu = makePopMenu($('#ob-measuremenu'), $('[data-act="measure"]', bar), bar, () => closeMenus('measure'));
   file = makePopMenu(fileMenu, $('[data-act="file"]', bar), bar, () => closeMenus('file'));
   placeFileMenu = file.place;
   showFileMenu = file.show;
@@ -67,7 +68,7 @@ export function initMenus() {
     },
     () => closeMenus('hl')
   );
-  for (const m of [fileMenu, clearMenu.el])
+  for (const m of [fileMenu, clearMenu.el, measureMenu.el])
     m.addEventListener('click', (e) => {
       const b = e.target.closest('button');
       if (!b) return;
@@ -83,6 +84,7 @@ export function closeMenus(except) {
   if (except !== 'file') file.show(false);
   if (except !== 'clear') clearMenu.show(false);
   if (except !== 'pages') pageMenu.show(false);
+  if (except !== 'measure') measureMenu.show(false);
   if (except !== 'hl') hlMenu.show(false);
   if (except !== 'periods') periodPicker.show(false);
 }

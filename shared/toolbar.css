@@ -253,7 +253,7 @@
   display: block;
 }
 /* Highlighter split button: the main part toggles it; the ▾ (same row) opens the Highlight / Cover menu (built by makeHlMenu in ink-core.js) */
-:is(#ob-filemenu, #ob-clearmenu, #ob-pagemenu, #ob-selmenu) {
+:is(#ob-filemenu, #ob-clearmenu, #ob-pagemenu, #ob-selmenu, #ob-measuremenu) {
   position: fixed;
   z-index: 101;
   display: grid;
@@ -270,10 +270,10 @@
   user-select: none;
   -webkit-user-select: none;
 }
-:is(#ob-filemenu, #ob-clearmenu, #ob-pagemenu, #ob-selmenu)[hidden] {
+:is(#ob-filemenu, #ob-clearmenu, #ob-pagemenu, #ob-selmenu, #ob-measuremenu)[hidden] {
   display: none;
 }
-:is(#ob-filemenu, #ob-clearmenu, #ob-pagemenu, #ob-selmenu) button {
+:is(#ob-filemenu, #ob-clearmenu, #ob-pagemenu, #ob-selmenu, #ob-measuremenu) button {
   min-height: 56px;
   margin: 0;
   border: 3px solid transparent;
@@ -287,26 +287,26 @@
   cursor: pointer;
   padding: 4px;
 }
-:is(#ob-filemenu, #ob-clearmenu, #ob-pagemenu, #ob-selmenu) button.sm {
+:is(#ob-filemenu, #ob-clearmenu, #ob-pagemenu, #ob-selmenu, #ob-measuremenu) button.sm {
   min-height: 48px;
   font-size: 13px;
 }
-:is(#ob-filemenu, #ob-clearmenu, #ob-pagemenu, #ob-selmenu) .wide {
+:is(#ob-filemenu, #ob-clearmenu, #ob-pagemenu, #ob-selmenu, #ob-measuremenu) .wide {
   grid-column: 1 / 3;
 }
-:is(#ob-filemenu, #ob-clearmenu, #ob-pagemenu, #ob-selmenu) button.warn {
+:is(#ob-filemenu, #ob-clearmenu, #ob-pagemenu, #ob-selmenu, #ob-measuremenu) button.warn {
   background: #c62828;
   color: #fff;
 }
-:is(#ob-filemenu, #ob-clearmenu, #ob-pagemenu, #ob-selmenu) button.good {
+:is(#ob-filemenu, #ob-clearmenu, #ob-pagemenu, #ob-selmenu, #ob-measuremenu) button.good {
   background: #2e7d32;
   color: #fff;
 }
-:is(#ob-filemenu, #ob-clearmenu, #ob-pagemenu, #ob-selmenu) button:disabled {
+:is(#ob-filemenu, #ob-clearmenu, #ob-pagemenu, #ob-selmenu, #ob-measuremenu) button:disabled {
   opacity: 0.4;
   cursor: default;
 }
-:is(#ob-clearmenu, #ob-pagemenu, #ob-selmenu) p {
+:is(#ob-clearmenu, #ob-pagemenu, #ob-selmenu, #ob-measuremenu) p {
   grid-column: 1 / 3;
   margin: 0;
   color: #d6e4f2;
@@ -1084,6 +1084,91 @@
 }
 @media print {
   .ob-note-edit {
+    display: none !important;
+  }
+}
+/* Measure ▸: the ruler, set square and protractor (makeInstruments in ink-core.js). The layer sits over the
+   page and under the toolbar; only the instruments' own parts and their option bars take touches. */
+#ob-measuremenu button.on {
+  background: #fff;
+  border-color: #145da0;
+}
+#ob-instruments {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  z-index: 90;
+  overflow: visible;
+  pointer-events: none;
+}
+#ob-instruments[hidden] {
+  display: none;
+}
+#ob-instruments svg {
+  position: absolute;
+  left: 0;
+  top: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+#ob-instruments .ob-inst:focus {
+  outline: none;
+}
+#ob-instruments .ob-inst:focus-visible .ob-inst-body {
+  stroke: #f59e0b;
+  stroke-width: 3;
+}
+.ob-inst-chip {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  background: #082a4a;
+  border-radius: 12px;
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.35);
+  color: #fff;
+  font:
+    600 13px Inter,
+    system-ui,
+    sans-serif;
+  white-space: nowrap;
+  pointer-events: auto;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.ob-inst-chip[hidden] {
+  display: none;
+}
+.ob-inst-chip button {
+  min-width: 40px;
+  min-height: 40px;
+  margin: 0;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: #7fb3e6;
+  color: #000;
+  font:
+    700 14px Inter,
+    system-ui,
+    sans-serif;
+  cursor: pointer;
+}
+.ob-inst-chip button[data-act='inst-close'] {
+  font-size: 20px;
+  line-height: 1;
+}
+.ob-inst-read {
+  padding: 0 6px;
+  font-variant-numeric: tabular-nums;
+}
+@media print {
+  #ob-instruments,
+  #ob-measuremenu {
     display: none !important;
   }
 }

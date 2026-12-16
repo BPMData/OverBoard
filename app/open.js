@@ -6,7 +6,7 @@ import { imageToPdf, IMG_RE, isImage, stripExt } from './image.js';
 import { dropPdfWorker, loadPdfjs, pdfWorker } from './libs.js';
 import { NB_RE } from './notebook.js';
 import * as store from './store.js';
-import { finder, ink, setStatus, viewer } from './core.js';
+import { finder, ink, instruments, setStatus, viewer } from './core.js';
 import { fitToolbar, layoutClear, pageMenu } from './menus.js';
 import { clearChapters, fitSpace, loadOutline } from './page-view.js';
 import {
@@ -261,6 +261,7 @@ export async function openFile(file, handlePromise) {
 }
 
 async function closeDoc(showStart = true) {
+  for (const k of ['ruler', 'setSquare', 'protractor']) instruments.close(k); // the measuring tools go with the PDF
   if (!doc) return;
   rememberOpen(null); // first, so a reload while this finishes doesn't reopen it
   setDirty(true);

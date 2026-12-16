@@ -56,7 +56,7 @@ test.describe('HTML overlay', () => {
     await expect(page.locator('#ob-settings .ob-head strong')).toHaveText('Ajustes');
     await expect(page.locator('#ob-settings .ob-count b')).toHaveText('4 clases');
     await closeSettings(page);
-    await expect(page.locator('#ink-bar [data-act="type"]')).toHaveText('Teclear');
+    await expect(page.locator('#ink-bar [data-act="type"]')).toHaveText('¿Teclear?');
     await expect(page.locator('#ink-bar [data-act="file"]')).toHaveText('Ajustes y ayuda ▸');
     await expect(page.locator('#ink-bar [data-act="finger"]')).toHaveText('Dedo: desplaza');
     await expect(page.locator('#ink-smooth .val')).toHaveAttribute('title', /^El suavizado/);
@@ -71,10 +71,10 @@ test.describe('HTML overlay', () => {
     await expect(page.locator('#ink-bar [data-act="clear-all"]')).toHaveText('¿Seguro?');
     await page.reload();
     await page.waitForSelector('#ink-bar[data-ready]', { state: 'attached' });
-    await expect(page.locator('#ink-bar [data-act="type"]')).toHaveText('Teclear');
+    await expect(page.locator('#ink-bar [data-act="type"]')).toHaveText('¿Teclear?');
     await pickLang(page, 'en');
     await closeSettings(page);
-    await expect(page.locator('#ink-bar [data-act="type"]')).toHaveText('Type');
+    await expect(page.locator('#ink-bar [data-act="type"]')).toHaveText('Type?');
   });
 
   test('every language fits a 1080p board', async ({ page }) => {
@@ -109,7 +109,7 @@ test.describe('in a Spanish browser', () => {
   test.use({ locale: 'es-MX' });
   test('OverBoard starts in Spanish until another language is picked', async ({ page }) => {
     await openOverlay(page);
-    await expect(page.locator('#ink-bar [data-act="type"]')).toHaveText('Teclear');
+    await expect(page.locator('#ink-bar [data-act="type"]')).toHaveText('¿Teclear?');
     await openApp(page);
     await expect(page.locator('#ob-drop strong')).toHaveText('Suelta un PDF aquí');
   });
