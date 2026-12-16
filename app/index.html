@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>OverBoard PDF</title>
 <meta name="description" content="OverBoard: write on any PDF on your smartboard. Runs in the browser; nothing is uploaded.">
-<meta name="ob-version" content="5914fcb94a9e">
+<meta name="ob-version" content="a8dcfd07b88c">
 <meta name="theme-color" content="#145da0">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icons/favicon.ico" sizes="32x32">
@@ -47,7 +47,7 @@
     <p class="note"><span data-th="start_note">Your PDF and your ink stay in this browser on this computer. Nothing is uploaded.
       Have a Word file? In Word, choose File → Save as PDF, then drop the PDF here.
       Have an HTML worksheet? Drop it here to get a <i>_board.html</i> copy you can write on.</span>
-      <br><a href="https://github.com/BPMData/OverBoard" data-t="about">About OverBoard</a> · <a href="report/?from=start" target="_blank" data-t="board_help">Board not working?</a> · <span id="ob-release" title="OverBoard version">v63</span></p>
+      <br><a href="https://github.com/BPMData/OverBoard" data-t="about">About OverBoard</a> · <a href="report/?from=start" target="_blank" data-t="board_help">Board not working?</a> · <span id="ob-release" title="OverBoard version">v64</span></p>
     <p class="note ob-langpick"><label><span aria-hidden="true">🌐</span> <select id="ob-lang" aria-label="Language" data-ta="language" data-tt="language" title="Language"></select></label></p>
   </div>
 </main>
@@ -92,7 +92,8 @@
   </div>
   <div id="ink-size"><button data-act="thinner" aria-label="Thinner" title="Thinner" data-ta="thinner" data-tt="thinner">&minus;</button><div class="val" data-tt="size_tip" title="Pen size: the dot shows how thick your lines are"><span class="dot"></span><span class="num">2.5</span></div><button data-act="thicker" aria-label="Thicker" title="Thicker" data-ta="thicker" data-tt="thicker">+</button></div>
   <div id="ink-smooth"><button data-act="rougher" aria-label="Less smoothing" title="Less smoothing" data-ta="rougher" data-tt="rougher">&minus;</button><div class="val" data-tt="smooth_tip" title="Smoothing evens out shaky lines. Higher numbers make smoother, rounder lines, but may cause some lag in detecting and displaying the ink you draw. Off = no smoothing."><span class="num">3</span><svg class="cap" width="34" height="10" viewBox="0 0 34 10" aria-hidden="true"><path d="M2 5c3-4 6-4 9 0s6 4 9 0 6-4 9 0 3 2 3 2" fill="none" stroke="#bbb" stroke-width="2" stroke-linecap="round"/></svg></div><button data-act="smoother" aria-label="More smoothing" title="More smoothing" data-ta="smoother" data-tt="smoother">+</button></div>
-  <button data-act="type" class="wide" data-t="type" data-tt="type_tip" title="Type: tap the page to type a note there, or tap a note to change it. Drag on the page&#39;s text to copy it; drag anywhere else to scroll. Pen color and size set the note&#39;s color and size.">Type</button>
+  <button data-act="type" data-t="type" data-tt="type_tip" title="Type: tap the page to type a note there, or tap a note to change it. Drag on the page&#39;s text to copy it; drag anywhere else to scroll. Pen color and size set the note&#39;s color and size.">Type?</button>
+  <button data-act="measure" aria-haspopup="true" aria-expanded="false" data-t="measure" data-tt="measure_tip" title="Measuring tools: a ruler, a set square and a protractor to draw along">Measure &#9656;</button>
   <button data-act="erase" data-t="eraser" data-tt="eraser_tip" title="Eraser: the pen erases (your palm always erases)">Eraser</button>
   <div id="ink-undo"><button data-act="undo" aria-label="Undo" title="Undo (Ctrl+Z)" data-ta="undo" data-tt="undo_tip">&#8630;</button><button data-act="redo" aria-label="Redo" title="Redo (Ctrl+Y or Ctrl+R)" data-ta="redo" data-tt="redo_tip" disabled>&#8631;</button></div>
   <button data-act="toc" data-t="chapters" data-tt="chapters_tip" title="Chapters of this PDF">Chapters</button>
@@ -134,6 +135,12 @@
   <button data-act="clear-page" class="wide" data-t="this_page" data-tt="clear_page_tip" title="Clear the ink on the page you are looking at">This page</button>
   <button data-act="clear-all" class="wide" data-tt="clear_all_tip" title="Clear the ink on every page (tap twice)">All pages</button>
   <p data-t="clear_note">This class period only. Undo brings it back.</p>
+</div>
+<div id="ob-measuremenu" role="menu" aria-label="Measuring tools" data-ta="measure_menu" hidden>
+  <button data-act="ruler" class="wide" aria-pressed="false" data-t="ruler" data-tt="ruler_tip" title="Show or put away a ruler. Start a pen line on an edge to draw a straight line along it.">Ruler</button>
+  <button data-act="set-square" class="wide" aria-pressed="false" data-t="set_square" data-tt="set_square_tip" title="Show or put away a set square (45° or 30°/60°). Draw along any edge, inside or out.">Set square</button>
+  <button data-act="protractor" class="wide" aria-pressed="false" data-t="protractor" data-tt="protractor_tip" title="Show or put away a protractor. Move the two arms to read an angle; draw along its rim or base.">Protractor</button>
+  <p data-t="measure_note">Only on this screen. They are not saved; what you draw is.</p>
 </div>
 <button id="ink-show" aria-label="Show writing tools" title="Show writing tools" data-ta="show_tip" data-tt="show_tip"><svg viewBox="0 0 64 64" aria-hidden="true" focusable="false"><rect width="64" height="64" rx="13" fill="#145DA0"/>
   <g transform="translate(12 29) scale(1) rotate(-3.5 20 18)"><rect x="9" y="-24" width="3.5" height="26" rx="1.75" fill="#FFFFFF"/><path d="M14 -22 Q25.27 -15.86 33.5 -6 L14 -6 Z" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="1.5" stroke-linejoin="round"/><g transform="translate(2.58 0) skewX(-16)"><rect x="0" y="0" width="40" height="18" rx="4" fill="#FFFFFF"/></g><g transform="translate(2.58 0) skewX(-16)"><rect x="3.2" y="3.2" width="33.6" height="11.6" rx="1.5" fill="none" stroke="#145DA0" stroke-opacity="0.32" stroke-width="1.3"/><path d="M8 12.5 C11 8 14.5 5.5 16.5 7.5 C18 9 15.5 13.5 18.5 13 C21.5 12.5 23 8 26 8.5 C28.5 9 27 12.5 30 12 C31.5 11.8 32.5 11 33 10.5" fill="none" stroke="#145DA0" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></g></g><path d="M7.5 59 C11.5 58 13.5 52 17.5 52 C20.5 52 22 54.5 20 56.5 M24 60.5 C28 59.5 30 53.5 34 53.5 C37 53.5 38.5 56 36.5 58 M40.5 59 C44.5 58 46.5 52 50.5 52 C53.5 52 55 54.5 53 56.5" fill="none" stroke="#FFFFFF" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>

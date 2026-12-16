@@ -1,15 +1,15 @@
 // The PDF app's main objects: the page viewer, the ink layer, Find, Select and Type, plus the status line.
 
-import { makeSelect, makeTyping } from '../shared/ink-core.js';
+import { makeInstruments, makeSelect, makeTyping, pointerKind } from '../shared/ink-core.js';
 import { Finder } from './find.js';
 import { Ink, PT_PER_UNIT } from './ink.js';
 import { Viewer } from './viewer.js';
 import { closeMenus, fitToolbar } from './menus.js';
 import { markDirty, writeNow } from './saving.js';
 import { D, doc, findPanel, pagesEl, statusEl, T, tr } from './state.js';
-import { refreshRedo } from './toolbar.js';
+import { refreshMeasure, refreshRedo } from './toolbar.js';
 
-export let viewer, finder, ink, typing;
+export let viewer, finder, ink, typing, instruments;
 export function initCore() {
   viewer = new Viewer(pagesEl, {
     show: (P) => ink.show(P),
@@ -17,6 +17,7 @@ export function initCore() {
     resize: (P) => ink.resize(P),
     textReady: (P) => finder.showHit(P),
     turn: (n) => (D && D.rot && D.rot[n]) || 0,
+    zoomed: () => instruments && instruments.refresh(),
   });
   finder = new Finder(viewer, findPanel, setStatus, () => tr);
   ink = new Ink(viewer, T, () => {
@@ -50,6 +51,22 @@ export function initCore() {
     host: (n) => ink.host(n),
     style: () => ({ c: T.penColor, f: Math.round((10 + T.width * 4) * PT_PER_UNIT * 100) / 100 }),
     page: (n) => n,
+  });
+  /* Measure ▸: a ruler, set square and protractor over the pages (shared with the overlay). They sit on the
+     screen, not in the PDF, and are never saved; pen and highlighter strokes started on an edge run along it. */
+  instruments = ink.inst = makeInstruments({
+    tr: (k, v) => tr(k, v),
+    pxPerInch: () => 72 * viewer.zoom, // ink is in points: 72 to the inch
+    canSnap: (e) =>
+      !T.erasing &&
+      !T.selecting &&
+      !T.typing &&
+      !T.laser &&
+      pointerKind(e) !== 'palm' &&
+      !(pointerKind(e) === 'finger' && T.fingerScrolls) &&
+      !!(e.target.closest && e.target.closest('.pg')),
+    addInk: (lines) => ink.addLines(lines),
+    onChange: () => refreshMeasure(),
   });
   window.__overboard = {
     viewer,

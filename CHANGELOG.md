@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Ruler, set square and protractor** (v64, PDF app and HTML overlay). The Type row is now split in half: **Type?** (it reads **Typing...** while it's on) and **Measure ▸**, which opens a ruler, a set square and a protractor over the page. Start a pen or highlighter line on an edge and it runs straight along it (or around the protractor's rim), even with a shaky hand. Drag a tool to move it, use the blue knob to turn it, and read angles with the protractor's two arms. The tools are only on the screen and are never saved; the lines you draw are.
 - **Fit works for PDFs with wider pages** (v63, PDF app). In a PDF whose pages are not all the same width, such as one with a landscape page, Fit now sizes the pages to the widest one as soon as it loads. Before, Fit only used the first page, so wider pages stuck out past the edge until the window was resized.
 
 - **Tidier PDF app code, continued** (v62, PDF app). The split into smaller files continues. Nothing changes for teachers.

@@ -3,7 +3,7 @@
 import { obLangs, obT, obTranslate } from '../shared/strings.js';
 import { makeSettings, makeTimer, paletteColors, remapPeriods } from '../shared/ink-core.js';
 import * as store from './store.js';
-import { ink, setStatus, typing } from './core.js';
+import { ink, instruments, setStatus, typing } from './core.js';
 import { closeMenus, fitToolbar, layoutClear } from './menus.js';
 import { refreshZoom } from './page-view.js';
 import { refreshLink } from './saving.js';
@@ -128,6 +128,7 @@ function setLang(code) {
   setTr(obT(code));
   translateAll();
   renderRecent();
+  instruments.refresh(); // the measuring tools' words
   timer.refresh();
   if (!doc) return;
   refresh();
